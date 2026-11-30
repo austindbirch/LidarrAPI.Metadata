@@ -21,6 +21,7 @@ import Levenshtein
 
 import lidarrmetadata
 from lidarrmetadata import api
+from lidarrmetadata import cache as lm_cache
 from lidarrmetadata import chart
 from lidarrmetadata import config
 from lidarrmetadata import provider
@@ -732,6 +733,11 @@ async def handle_spotify_token_renew():
         return jsonify(json)
     except aiohttp.ClientResponseError as error:
         abort(error.status, error.message)
+
+@app.before_serving
+async def create_cache_tables():
+    tables = await lm_cache.create_tables(util.POSTGRES_CACHES)
+    logger.info('Cache tables ready: %s', ', '.join(tables) or 'none (cache off)')
 
 @app.after_serving
 async def run_async_del():

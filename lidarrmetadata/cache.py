@@ -63,6 +63,20 @@ def conn(func):
 
     return wrapper
 
+# The tables share one trigger function, cache_updated(). Postgres cannot
+# replace it from two connections at once, so tables are created one at a
+# time. One lock per event loop: an asyncio.Lock is bound to a loop in 3.9.
+_table_locks = {}
+
+
+def _table_lock():
+    loop = asyncio.get_event_loop()
+    lock = _table_locks.get(loop)
+    if lock is None:
+        lock = _table_locks[loop] = asyncio.Lock()
+    return lock
+
+
 class PostgresBackend:
     """
     Simple postgres cache.
@@ -102,20 +116,24 @@ class PostgresBackend:
     async def _get_pool(self):
         async with self._pool_lock:
             if self._pool is None:
-                
-                # Initialize pool
-                self._pool = await asyncpg.create_pool(host = self._db_host,
-                                                       port = self._db_port,
-                                                       user = self._db_user,
-                                                       password = self._db_password,
-                                                       database = self._db_name,
-                                                       loop = self._loop,
-                                                       statement_cache_size=0)
-                
-                # Make sure table is created
-                async with self._pool.acquire() as _conn:
-                    await self._create_table(_conn)
-                
+                pool = await asyncpg.create_pool(host = self._db_host,
+                                                 port = self._db_port,
+                                                 user = self._db_user,
+                                                 password = self._db_password,
+                                                 database = self._db_name,
+                                                 loop = self._loop,
+                                                 statement_cache_size=0)
+                try:
+                    async with _table_lock():
+                        async with pool.acquire() as _conn:
+                            await self._create_table(_conn)
+                except BaseException:
+                    await pool.close()
+                    raise
+                # Set only once the table exists, so a failed first use is
+                # retried on the next request instead of skipping the table.
+                self._pool = pool
+
             return self._pool
 
     async def _close(self, *args, **kwargs):
@@ -317,6 +335,22 @@ class PostgresCache(PostgresBackend, BaseCache):
 
     async def get_recently_updated(self, updated_since, limit, _conn=None):
         return await self._get_recently_updated(updated_since, limit, _conn=_conn)
+
+
+async def create_tables(caches):
+    """
+    Create every Postgres cache table, one at a time. The app calls this
+    before it serves requests. Upstream created each table on first use, and
+    six first uses in parallel left tables missing. Caches that are not
+    Postgres-backed (NullCache in tests) are skipped.
+    :return: names of the tables created or confirmed, in input order
+    """
+    tables = []
+    for c in caches:
+        if isinstance(c, PostgresBackend):
+            await c._get_pool()
+            tables.append(c._db_table)
+    return tables
 
 
 class NullCache(BaseCache):
