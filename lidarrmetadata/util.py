@@ -37,6 +37,10 @@ ARTIST_CACHE = caches.get('artist')
 ALBUM_CACHE = caches.get('album')
 SPOTIFY_CACHE = caches.get('spotify')
 
+# The caches with a Postgres table each. cache.create_tables() makes them at
+# startup.
+POSTGRES_CACHES = [FANART_CACHE, TADB_CACHE, WIKI_CACHE, ARTIST_CACHE, ALBUM_CACHE, SPOTIFY_CACHE]
+
 def first_key_item(dictionary, key, default=None):
     """
     Gets the first item from a dictionary key that returns a list

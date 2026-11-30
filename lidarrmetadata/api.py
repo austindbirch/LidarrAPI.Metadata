@@ -23,12 +23,24 @@ logger.info('Have api logger')
 
 CONFIG = config.get_config()
 
-# Set up providers
-for provider_name, (args, kwargs) in CONFIG.PROVIDERS.items():
-    provider_key = list(filter(lambda k: k.upper() == provider_name,
-                               provider.PROVIDER_CLASSES.keys()))[0]
-    lower_kwargs = {k.lower(): v for k, v in kwargs.items()}
-    provider.PROVIDER_CLASSES[provider_key](*args, **lower_kwargs)
+def setup_providers(providers_config):
+    """
+    Create one instance of each configured provider. FANARTTVPROVIDER is
+    skipped when its key is empty: with no key, every fanart.tv request timed
+    out and slowed each uncached artist request. An environment variable
+    cannot remove a provider, so this check lives here.
+    """
+    for provider_name, (args, kwargs) in providers_config.items():
+        if provider_name == 'FANARTTVPROVIDER' and not (args and args[0]):
+            logger.info('Skipping FANARTTVPROVIDER: no API key')
+            continue
+        provider_key = list(filter(lambda k: k.upper() == provider_name,
+                                   provider.PROVIDER_CLASSES.keys()))[0]
+        lower_kwargs = {k.lower(): v for k, v in kwargs.items()}
+        provider.PROVIDER_CLASSES[provider_key](*args, **lower_kwargs)
+
+
+setup_providers(CONFIG.PROVIDERS)
 
 def validate_mbid(mbid, check_blacklist=True):
     """
